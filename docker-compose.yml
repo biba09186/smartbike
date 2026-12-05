@@ -1,0 +1,195 @@
+# SmartBike - plateforme Kappa en médaillon
+# Démarrage du socle :  docker compose --profile core up -d --build
+#
+# Les données (Kafka, MinIO) sont dans des VOLUMES NOMMÉS Docker, donc hors de OneDrive.
+# Profils prévus : core (J1), cdc (J3), ml (J5), viz (J6), gov (J7).
+
+name: smartbike
+
+x-common-env: &common-env
+  KAFKA_BOOTSTRAP: kafka:9092
+  MINIO_ENDPOINT: http://minio:9000
+  MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+  MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+  LAKEHOUSE_BUCKET: ${LAKEHOUSE_BUCKET:-lakehouse}
+
+services:
+  # ---------------------------------------------------------------- Kafka (KRaft, sans ZooKeeper)
+  kafka:
+    image: apache/kafka:3.8.1
+    profiles: [core]
+    user: "0:0"
+    ports:
+      - "9094:9094"            # accès depuis Windows : localhost:9094
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx1g
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  # Création des topics. retention.ms=-1 => rétention illimitée, nécessaire pour le REJEU Kappa
+  kafka-init:
+    image: apache/kafka:3.8.1
+    profiles: [core]
+    depends_on:
+      kafka: { condition: service_healthy }
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        K=/opt/kafka/bin/kafka-topics.sh
+        $$K --bootstrap-server kafka:9092 --create --if-not-exists --topic station_status     --partitions 6 --replication-factor 1 --config retention.ms=-1
+        $$K --bootstrap-server kafka:9092 --create --if-not-exists --topic trips              --partitions 6 --replication-factor 1 --config retention.ms=-1
+        $$K --bootstrap-server kafka:9092 --create --if-not-exists --topic weather            --partitions 1 --replication-factor 1 --config retention.ms=-1
+        $$K --bootstrap-server kafka:9092 --create --if-not-exists --topic station_status_dlq --partitions 1 --replication-factor 1
+        $$K --bootstrap-server kafka:9092 --list
+    restart: "no"
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.7.1
+    profiles: [core]
+    depends_on:
+      kafka: { condition: service_healthy }
+    ports:
+      - "8081:8081"
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: PLAINTEXT://kafka:9092
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      SCHEMA_REGISTRY_HEAP_OPTS: -Xms128m -Xmx256m
+
+  kafka-ui:
+    image: kafbat/kafka-ui:v1.5.0   # fork maintenu de provectuslabs/kafka-ui
+    profiles: [core]
+    depends_on:
+      kafka: { condition: service_healthy }
+    ports:
+      - "8085:8080"            # http://localhost:8085
+    environment:
+      KAFKA_CLUSTERS_0_NAME: smartbike
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry:8081
+
+  # ---------------------------------------------------------------- MinIO (stockage objet S3 du lakehouse)
+  # NB : MinIO a retiré ses images des registres publics (2025) ; on utilise l'archive Bitnami.
+  # MINIO_DEFAULT_BUCKETS crée le bucket du lakehouse au démarrage.
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5
+    profiles: [core]
+    # Pas de console web (retirée de l'édition communautaire en 2025) :
+    # docker compose exec minio mc ls -r local/lakehouse
+    ports:
+      - "9000:9000"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_DEFAULT_BUCKETS: ${LAKEHOUSE_BUCKET:-lakehouse}
+    volumes:
+      - minio-data:/bitnami/minio/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # ---------------------------------------------------------------- Producteur GBFS -> Kafka
+  gbfs-producer:
+    build: ./docker/producer
+    image: smartbike/python-tools:1.0
+    profiles: [core]
+    depends_on:
+      kafka-init: { condition: service_completed_successfully }
+    environment:
+      <<: *common-env
+      GBFS_STATUS_URL: ${GBFS_STATUS_URL}
+      GBFS_POLL_SECONDS: ${GBFS_POLL_SECONDS:-60}
+    volumes:
+      - ./ingestion:/app/ingestion:ro
+    command: ["python", "-u", "/app/ingestion/gbfs_producer.py"]
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Spark : job streaming Kafka -> Bronze
+  spark-bronze:
+    build: ./docker/spark
+    image: smartbike/spark:3.5.3
+    profiles: [core]
+    depends_on:
+      kafka-init: { condition: service_completed_successfully }
+      minio: { condition: service_healthy }
+    environment:
+      <<: *common-env
+      PYTHONPATH: /opt/smartbike
+    volumes:
+      - ./spark:/opt/smartbike/spark:ro
+    ports:
+      - "4040:4040"            # Spark UI : http://localhost:4040
+    command: >
+      /opt/spark/bin/spark-submit --master local[2] --driver-memory 1g
+      /opt/smartbike/spark/bronze/kafka_to_bronze.py
+      --topic station_status --table station_status --source gbfs
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Jobs Spark à la demande (mode batch)
+  # docker compose run --rm spark-job spark/silver/station_status_silver.py --once
+  spark-job:
+    image: smartbike/spark:3.5.3
+    profiles: [jobs]
+    environment:
+      <<: *common-env
+      PYTHONPATH: /opt/smartbike
+    volumes:
+      - ./spark:/opt/smartbike/spark:ro
+      - ./data/echantillons:/opt/smartbike/out     # résultats d'exploration (CSV)
+    working_dir: /opt/smartbike
+    entrypoint: ["/opt/spark/bin/spark-submit", "--master", "local[4]", "--driver-memory", "3g",
+                 "--conf", "spark.ui.port=4041"]
+
+  # Outils Python à la demande : téléchargement et rejeu des trajets
+  # docker compose run --rm trips-tools /app/ingestion/download_trips.py --months 2026-09
+  # docker compose run --rm trips-tools /app/ingestion/trips_replay.py --months 2026-09
+  trips-tools:
+    image: smartbike/python-tools:1.0
+    profiles: [jobs]
+    environment:
+      <<: *common-env
+      SAMPLE_DIR: /app/samples
+    volumes:
+      - ./ingestion:/app/ingestion:ro
+      - ./data/echantillons:/app/samples
+    working_dir: /app/ingestion
+    entrypoint: ["python", "-u"]
+
+  # Tests unitaires des transformations (Spark local, sans Kafka ni MinIO)
+  # docker compose run --rm spark-tests
+  spark-tests:
+    image: smartbike/spark:3.5.3
+    profiles: [jobs]
+    environment:
+      PYTHONPATH: /opt/smartbike:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
+      MINIO_ROOT_USER: unused
+      MINIO_ROOT_PASSWORD: unused
+    volumes:
+      - ./spark:/opt/smartbike/spark:ro
+    working_dir: /opt/smartbike
+    entrypoint: ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "spark/tests"]
+
+volumes:
+  kafka-data:
+  minio-data:
