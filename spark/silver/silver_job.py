@@ -52,16 +52,25 @@ class SilverSpec:
     parse: Callable[[DataFrame], DataFrame]     # Bronze -> colonnes typées (+ _json_ok)
     rules: Callable[[], list[tuple[str, Column]]]
     key: list[str]                              # clé métier de déduplication
-    order: list[str]                            # en cas de doublon dans le batch : on garde le 1er
+    order: list                                 # en cas de doublon dans le batch : on garde le 1er
     columns: list[str]                          # colonnes de la table Silver
     partition_col: str = "event_date"
+    # None => insert-only (la 1re version gagne : stations, trajets).
+    # Nom de colonne => si la clé existe déjà, on REMPLACE la ligne quand la nouvelle version
+    # est plus récente selon cette colonne (météo : la mesure définitive remplace la prévision).
+    update_if_newer: str | None = None
 
     @property
     def job(self) -> str:
         return f"silver_{self.name}"
 
 
-def dedup(df: DataFrame, key: list[str], order: list[str]) -> DataFrame:
+def dedup(df: DataFrame, key: list[str], order) -> DataFrame:
+    """order : liste de noms de colonnes, OU fonction renvoyant des expressions de tri
+    (ex. lambda: [F.desc("fetched_ts")]). La fonction est appelée ici, une fois Spark démarré :
+    une expression comme F.desc(...) ne peut pas être créée avant le démarrage de Spark."""
+    if callable(order):
+        order = order()
     w = Window.partitionBy(*key).orderBy(*order)
     return df.withColumn("_rn", F.row_number().over(w)).filter("_rn = 1").drop("_rn")
 
@@ -110,7 +119,7 @@ def make_batch_processor(spec: SilverSpec, run_id: str = "local"):
             n_valid = n_input - n_rejected
             deduped = dedup(valid, spec.key, spec.order).select(*spec.columns).persist()
             n_unique = deduped.count()
-            n_inserted = 0
+            n_inserted = n_updated = 0
             if n_unique:
                 # MERGE limité aux partitions présentes dans le batch => pruning
                 values = [r[0] for r in deduped.select(spec.partition_col).distinct().collect()]
@@ -118,9 +127,14 @@ def make_batch_processor(spec: SilverSpec, run_id: str = "local"):
                 cond = " AND ".join([f"t.{spec.partition_col} IN ({in_list})"] +
                                     [f"t.{k} = s.{k}" for k in spec.key])
                 target = DeltaTable.forPath(spark, silver)
-                target.alias("t").merge(deduped.alias("s"), cond).whenNotMatchedInsertAll().execute()
+                merge = target.alias("t").merge(deduped.alias("s"), cond)
+                if spec.update_if_newer:
+                    c = spec.update_if_newer
+                    merge = merge.whenMatchedUpdateAll(condition=f"s.{c} > t.{c}")
+                merge.whenNotMatchedInsertAll().execute()
                 metrics = target.history(1).select("operationMetrics").first()[0]
                 n_inserted = int(metrics.get("numTargetRowsInserted", 0))
+                n_updated = int(metrics.get("numTargetRowsUpdated", 0))
             deduped.unpersist()
 
             # --- rapport qualité
@@ -136,7 +150,9 @@ def make_batch_processor(spec: SilverSpec, run_id: str = "local"):
 
             print(f"[{spec.job}] batch {batch_id} : {n_input} lus | {n_rejected} en quarantaine "
                   f"| {n_valid - n_unique} doublons dans le batch | {n_unique - n_inserted} déjà en Silver "
-                  f"| {n_inserted} insérés | raisons={reasons}", flush=True)
+                  f"| {n_inserted} insérés"
+                  + (f" | {n_updated} mis à jour" if spec.update_if_newer else "")
+                  + f" | raisons={reasons}", flush=True)
         finally:
             checked.unpersist()
 

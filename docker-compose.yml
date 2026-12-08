@@ -125,6 +125,19 @@ services:
     command: ["python", "-u", "/app/ingestion/gbfs_producer.py"]
     restart: unless-stopped
 
+  # ---------------------------------------------------------------- Producteur météo (temps réel, 1 fois/heure)
+  weather-producer:
+    image: smartbike/python-tools:1.0
+    profiles: [core]
+    depends_on:
+      kafka-init: { condition: service_completed_successfully }
+    environment:
+      <<: *common-env
+    volumes:
+      - ./ingestion:/app/ingestion:ro
+    command: ["python", "-u", "/app/ingestion/weather_producer.py", "--live"]
+    restart: unless-stopped
+
   # ---------------------------------------------------------------- Spark : job streaming Kafka -> Bronze
   spark-bronze:
     build: ./docker/spark
