@@ -74,6 +74,25 @@ docker compose run --rm spark-job spark/tools/check_injected.py demo2
 | `silver/station_status` | une ligne par (station, `last_reported_ts`), typée, partitionnée par `event_date` |
 | `silver/station_status_quarantine` | lignes rejetées + `rejection_reasons` |
 | `silver/quality_report` | un rapport par micro-batch : volumes, doublons, taux de rejet, raisons |
+| `silver/dim_station_scd2` | historique des stations (SCD2) construit depuis les événements Debezium |
+| `gold/dim_date`, `gold/dim_time` | calendrier 2026-2027 (week-end, fériés US) et 96 quarts d'heure |
+| `gold/dim_station` | versions des stations (clé `station_sk`) + station inconnue (-1) |
+| `gold/dim_weather_hour` | météo de chaque heure, classes pluie / température |
+| `gold/fact_station_status_15min` | état de chaque station par quart d'heure : vélos, places, taux de remplissage, vide / pleine |
+| `gold/fact_trips_hourly` | départs, arrivées et flux net de chaque station par heure |
+| `gold/cube_disponibilite`, `gold/cube_trajets` | cubes Spark SQL (`GROUP BY CUBE`) |
+
+## Couche Gold (schéma en étoile)
+
+```bash
+docker compose --profile jobs run --rm spark-job spark/gold/dimensions.py               # dimensions (à relancer en 1er)
+docker compose --profile jobs run --rm spark-job spark/gold/fact_station_status.py --once
+docker compose --profile jobs run --rm spark-job spark/gold/fact_trips.py --once
+docker compose --profile jobs run --rm spark-job spark/gold/cube.py
+```
+
+Les faits lisent Silver en flux et recalculent uniquement les jours touchés (`replaceWhere`) :
+rejouer un batch donne le même résultat. Toutes les clés date / heure sont en heure locale de New York.
 
 ## Profils Docker Compose
 
@@ -81,7 +100,7 @@ docker compose run --rm spark-job spark/tools/check_injected.py demo2
 |---|---|---|
 | `core` | Kafka (KRaft), Schema Registry, Kafka UI, MinIO, producteur GBFS, Spark Bronze | J1 ✅ |
 | `jobs` | jobs Spark à la demande (`spark-job`) et tests (`spark-tests`) | J2 ✅ |
-| `cdc` | PostgreSQL, Kafka Connect + Debezium | J3 |
+| `cdc` | PostgreSQL, Kafka Connect + Debezium | J3 ✅ |
 | `ml` | MLflow, Airflow | J5 |
 | `viz` | Superset, Grafana, Prometheus | J6 |
 | `gov` | OpenMetadata | J7 |
