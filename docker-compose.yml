@@ -86,6 +86,8 @@ services:
       KAFKA_CLUSTERS_0_NAME: smartbike
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
       KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry:8081
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: debezium        # visible quand le profil cdc tourne
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://kafka-connect:8083
 
   # ---------------------------------------------------------------- MinIO (stockage objet S3 du lakehouse)
   # NB : MinIO a retiré ses images des registres publics (2025) ; on utilise l'archive Bitnami.
@@ -159,6 +161,53 @@ services:
       --topic station_status --table station_status --source gbfs
     restart: unless-stopped
 
+  # ---------------------------------------------------------------- Profil cdc : PostgreSQL + Debezium
+  # docker compose --profile core --profile cdc up -d
+  postgres:
+    image: postgres:16.6
+    profiles: [cdc]
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=4",
+              "-c", "max_wal_senders=4"]                 # wal_level=logical : requis par Debezium
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5433:5432"            # 5433 côté Windows, pour éviter un conflit avec un autre PostgreSQL
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./cdc/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Kafka Connect avec le connecteur Debezium PostgreSQL (image déjà présente localement via tp_cdc)
+  kafka-connect:
+    image: quay.io/debezium/connect:2.7
+    profiles: [cdc]
+    depends_on:
+      kafka: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    ports:
+      - "8083:8083"            # API REST de Kafka Connect
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: smartbike-connect
+      CONFIG_STORAGE_TOPIC: _connect_configs
+      OFFSET_STORAGE_TOPIC: _connect_offsets
+      STATUS_STORAGE_TOPIC: _connect_status
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+      HEAP_OPTS: -Xms256m -Xmx768m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8083/connectors > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
   # ---------------------------------------------------------------- Jobs Spark à la demande (mode batch)
   # docker compose run --rm spark-job spark/silver/station_status_silver.py --once
   spark-job:
@@ -183,8 +232,12 @@ services:
     environment:
       <<: *common-env
       SAMPLE_DIR: /app/samples
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - ./ingestion:/app/ingestion:ro
+      - ./cdc:/app/cdc:ro
       - ./data/echantillons:/app/samples
     working_dir: /app/ingestion
     entrypoint: ["python", "-u"]
@@ -206,3 +259,4 @@ services:
 volumes:
   kafka-data:
   minio-data:
+  postgres-data:
