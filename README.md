@@ -5,6 +5,8 @@ qui prédit l'état des stations Citi Bike (New York) à 30 minutes.
 
 Binôme : Hiba Rami / Zineb Yaqine – EMSI 2026/2027.
 
+> **Nouveau sur le projet ?** Suivre le guide pas à pas : [docs/INSTALLATION.md](docs/INSTALLATION.md)
+
 ## Prérequis
 
 - Docker Desktop (WSL2), 16 Go de RAM, **≥ 40 Go d'espace disque libre**
@@ -93,6 +95,17 @@ docker compose --profile jobs run --rm spark-job spark/gold/cube.py
 
 Les faits lisent Silver en flux et recalculent uniquement les jours touchés (`replaceWhere`) :
 rejouer un batch donne le même résultat. Toutes les clés date / heure sont en heure locale de New York.
+
+## Machine learning (Spark MLlib + MLflow)
+
+```bash
+docker compose --profile ml up -d mlflow                                   # http://localhost:5000
+docker compose --profile jobs run --rm spark-job spark/ml/train.py
+```
+
+Trois modèles à t+30 min : nombre de vélos (régression), station vide, station pleine (classification).
+Découpage temporel avec purge de 30 min, validation croisée temporelle, comparaison à la baseline de
+persistance, puis registre MLflow : un modèle devient `champion` s'il bat la persistance et le champion actuel.
 
 ## Profils Docker Compose
 

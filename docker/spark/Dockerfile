@@ -20,5 +20,8 @@ RUN cd /opt/spark/jars && \
 RUN pip install --no-cache-dir importlib_metadata==8.5.0 pytest==8.3.4 && \
     pip install --no-cache-dir --no-deps delta-spark==3.2.1
 
+# Spark MLlib (numpy, pandas) + client MLflow léger (suivi des modèles)
+RUN pip install --no-cache-dir numpy==1.24.4 pandas==2.0.3 mlflow-skinny==2.17.2
+
 USER spark
 WORKDIR /opt/smartbike

@@ -215,6 +215,7 @@ services:
     profiles: [jobs]
     environment:
       <<: *common-env
+      MLFLOW_TRACKING_URI: http://mlflow:5000
       PYTHONPATH: /opt/smartbike
     volumes:
       - ./spark:/opt/smartbike/spark:ro
@@ -222,6 +223,25 @@ services:
     working_dir: /opt/smartbike
     entrypoint: ["/opt/spark/bin/spark-submit", "--master", "local[4]", "--driver-memory", "3g",
                  "--conf", "spark.ui.port=4041"]
+
+  # ---------------------------------------------------------------- Profil ml : suivi des modèles
+  # docker compose --profile ml up -d mlflow   ->  http://localhost:5000
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.4.0
+    profiles: [ml]
+    command: >
+      mlflow server --host 0.0.0.0 --port 5000 --workers 1
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --serve-artifacts --artifacts-destination /mlflow/artifacts
+    ports:
+      - "5000:5000"
+    volumes:
+      - mlflow-data:/mlflow
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
 
   # Outils Python à la demande : téléchargement et rejeu des trajets
   # docker compose run --rm trips-tools /app/ingestion/download_trips.py --months 2026-09
@@ -259,4 +279,5 @@ services:
 volumes:
   kafka-data:
   minio-data:
+  mlflow-data:
   postgres-data:

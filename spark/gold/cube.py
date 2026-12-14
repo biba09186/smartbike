@@ -31,6 +31,7 @@ FROM fact_station_status_15min f
 JOIN dim_station s ON f.station_sk = s.station_sk
 JOIN dim_date    d ON f.date_key   = d.date_key
 JOIN dim_time    t ON f.time_key   = t.time_key
+WHERE f.renting_all_bucket          -- une station hors service n'est pas une station « vide »
 GROUP BY CUBE(s.region, d.day_type, t.period)
 """
 

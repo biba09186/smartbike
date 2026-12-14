@@ -13,7 +13,7 @@ import argparse
 import json
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import requests
 from confluent_kafka import Producer
@@ -25,6 +25,7 @@ VARS = ["temperature_2m", "precipitation", "rain", "snowfall", "wind_speed_10m",
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 TOPIC = os.getenv("WEATHER_TOPIC", "weather")
+PAST_DAYS = 14      # comble les trous après un arrêt du PC (Silver déduplique par heure)
 
 
 def fetch(url: str, params: dict) -> dict:
@@ -43,7 +44,10 @@ def fetch(url: str, params: dict) -> dict:
 def to_messages(data: dict, api: str, only_past: bool = False) -> list[dict]:
     h = data["hourly"]
     fetched_at = datetime.now(timezone.utc).isoformat()
-    now_local = datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M")
+    # « maintenant » à New York (décalage fourni par l'API) : le conteneur, lui, est en UTC.
+    # Sans cela, 4 à 5 heures de PRÉVISIONS passeraient pour des observations.
+    now_local = (datetime.now(timezone.utc) + timedelta(seconds=data.get("utc_offset_seconds", 0))
+                 ).strftime("%Y-%m-%dT%H:%M")
     msgs = []
     for i, ts in enumerate(h["time"]):
         if only_past and ts > now_local:
@@ -83,7 +87,7 @@ def main():
         return
 
     while True:  # mode live
-        data = fetch(FORECAST_URL, {**base, "past_days": 1, "forecast_days": 1})
+        data = fetch(FORECAST_URL, {**base, "past_days": PAST_DAYS, "forecast_days": 1})
         msgs = to_messages(data, "forecast", only_past=True)
         publish(producer, msgs)
         print(f"{datetime.now():%Y-%m-%d %H:%M} : {len(msgs)} heures observées publiées "
