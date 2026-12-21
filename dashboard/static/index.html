@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartBike · Disponibilité des vélos</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="8" cy="22" r="6"/><circle cx="24" cy="22" r="6"/><path d="M8 22l6-11h7l3 11M14 11l-2-4h-3M21 11l1-3h3"/></svg>
+    <div><h1>SmartBike</h1><p>Disponibilité des vélos Citi Bike · New York</p></div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" aria-selected="true" data-tab="live">Temps réel</button>
+    <button role="tab" aria-selected="false" data-tab="analyse">Analyse</button>
+  </nav>
+  <div class="status">
+    <span class="pulse" id="pulse"></span>
+    <span id="updated">Chargement…</span>
+    <button id="theme" class="icon-btn" title="Mode clair / sombre" aria-label="Changer de thème">◐</button>
+  </div>
+</header>
+
+<main>
+<!-- ======================================================= TEMPS RÉEL -->
+<section id="tab-live" class="tab">
+  <div class="filters">
+    <label>Zone <select id="f-zone"><option value="">Toutes les zones</option></select></label>
+    <div class="seg" role="group" aria-label="Stations affichées">
+      <button data-show="all" class="on">Toutes</button>
+      <button data-show="vide">Risque vide</button>
+      <button data-show="pleine">Risque pleine</button>
+    </div>
+    <span class="hint" id="horizon"></span>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid-main">
+    <article class="card map-card">
+      <div class="card-head">
+        <h2>Carte des stations en tension dans 30 min</h2>
+        <div class="legend">
+          <span><i class="dot crit"></i>⚠ risque vide</span>
+          <span><i class="dot serious"></i>▲ risque pleine</span>
+          <span><i class="dot neutral"></i>normal</span>
+          <span><i class="num">1</i>top 20</span>
+        </div>
+      </div>
+      <div id="map"></div>
+    </article>
+
+    <article class="card top-card">
+      <div class="card-head"><h2>Top 20 à rééquilibrer</h2><span class="sub">priorité = risque × usagers concernés</span></div>
+      <ol id="top20" class="top-list"></ol>
+    </article>
+  </div>
+
+  <div class="grid-2">
+    <article class="card">
+      <div class="card-head"><h2>Stations vides et pleines</h2><span class="sub">% des stations en service, par quart d'heure (heure de New York)</span></div>
+      <div class="chart" id="chart-timeline"></div>
+    </article>
+    <article class="card">
+      <div class="card-head"><h2>Prédiction comparée à la réalité</h2><span class="sub">erreur moyenne en vélos, 30 min après chaque prédiction — plus bas = mieux</span></div>
+      <div class="chart" id="chart-health"></div>
+    </article>
+  </div>
+</section>
+
+<!-- ======================================================= ANALYSE -->
+<section id="tab-analyse" class="tab" hidden>
+  <div class="kpis" id="kpis-analyse"></div>
+  <div class="grid-2">
+    <article class="card">
+      <div class="card-head"><h2>Départs par heure</h2><span class="sub">septembre 2026, moyenne par jour, tout le réseau</span></div>
+      <div class="chart" id="chart-hourly"></div>
+    </article>
+    <article class="card">
+      <div class="card-head"><h2>Effet de la pluie</h2><span class="sub">départs moyens par station et par heure, 7 h – 20 h</span></div>
+      <div class="chart" id="chart-rain"></div>
+    </article>
+  </div>
+  <div class="grid-2">
+    <article class="card">
+      <div class="card-head"><h2>Modèles de prédiction (MLflow)</h2><span class="sub">score sur des données jamais vues, comparé aux baselines</span></div>
+      <div id="models"></div>
+    </article>
+    <article class="card">
+      <div class="card-head"><h2>Ruptures selon le moment de la journée</h2><span class="sub">cube Spark SQL, stations en service</span></div>
+      <div id="periods"></div>
+    </article>
+  </div>
+</section>
+</main>
+
+<div id="tooltip" class="tooltip" role="status" hidden></div>
+<footer>SmartBike — Hiba Rami &amp; Zineb Yaqine · EMSI 2026/2027 · Données : Citi Bike GBFS, trajets Citi Bike, Open-Meteo</footer>
+<script src="/static/charts.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

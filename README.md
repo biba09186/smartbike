@@ -107,6 +107,41 @@ Trois modèles à t+30 min : nombre de vélos (régression), station vide, stati
 Découpage temporel avec purge de 30 min, validation croisée temporelle, comparaison à la baseline de
 persistance, puis registre MLflow : un modèle devient `champion` s'il bat la persistance et le champion actuel.
 
+### Modèle de demande (trajets de septembre)
+
+```bash
+docker compose --profile jobs run --rm spark-job spark/ml/demand.py
+```
+
+Départs et arrivées de chaque station l'heure suivante (grille complète station x heure, 1,37 M lignes).
+Test sur la dernière semaine de septembre : RMSE 2,24 contre 3,16 pour la persistance (départs).
+
+### Chaîne temps réel et scoring
+
+```bash
+docker compose --profile core --profile ml --profile live up -d
+docker logs -f smartbike-pipeline-live-1
+```
+
+Toutes les 2 minutes : Silver -> Gold -> prédictions (`gold/predictions`), top 20 des stations à
+rééquilibrer (`gold/rebalancing_top20`) et santé du modèle (`gold/model_health`, dérive).
+Un nouveau champion MLflow est rechargé sans arrêter la chaîne.
+
+## Tableau de bord métier
+
+```bash
+docker compose --profile viz up -d dashboard          # http://localhost:8050
+```
+
+- **Temps réel** : stations suivies, vides / pleines maintenant et prévues dans 30 min, carte des stations
+  en tension, top 20 à rééquilibrer (cliquer une ligne centre la carte), évolution par quart d'heure,
+  prédiction comparée à la réalité. Filtre par zone. Rafraîchi toutes les 60 s.
+- **Analyse** : départs par heure (semaine / week-end), effet de la pluie, scores des modèles lus dans
+  MLflow comparés aux baselines, cube de disponibilité.
+- Mode clair / sombre (`/?theme=dark`), lien direct vers l'analyse (`/#analyse`).
+
+Le serveur (FastAPI) lit les tables Gold directement dans MinIO avec delta-rs, sans Spark.
+
 ## Profils Docker Compose
 
 | Profil | Contenu | Jalon |
@@ -114,8 +149,9 @@ persistance, puis registre MLflow : un modèle devient `champion` s'il bat la pe
 | `core` | Kafka (KRaft), Schema Registry, Kafka UI, MinIO, producteur GBFS, Spark Bronze | J1 ✅ |
 | `jobs` | jobs Spark à la demande (`spark-job`) et tests (`spark-tests`) | J2 ✅ |
 | `cdc` | PostgreSQL, Kafka Connect + Debezium | J3 ✅ |
-| `ml` | MLflow, Airflow | J5 |
-| `viz` | Superset, Grafana, Prometheus | J6 |
+| `ml` | MLflow | J5 |
+| `live` | chaîne temps réel : Silver, Gold, scoring en continu | J5 |
+| `viz` | tableau de bord métier (`dashboard`), puis Grafana / Prometheus | J6 |
 | `gov` | OpenMetadata | J7 |
 
 ## Structure

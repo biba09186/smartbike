@@ -17,6 +17,7 @@ services:
   # ---------------------------------------------------------------- Kafka (KRaft, sans ZooKeeper)
   kafka:
     image: apache/kafka:3.8.1
+    restart: unless-stopped   # redémarre tout seul avec Docker (collecte continue)
     profiles: [core]
     user: "0:0"
     ports:
@@ -94,6 +95,7 @@ services:
   # MINIO_DEFAULT_BUCKETS crée le bucket du lakehouse au démarrage.
   minio:
     image: bitnamilegacy/minio:2025.7.23-debian-12-r5
+    restart: unless-stopped   # redémarre tout seul avec Docker (collecte continue)
     profiles: [core]
     # Pas de console web (retirée de l'édition communautaire en 2025) :
     # docker compose exec minio mc ls -r local/lakehouse
@@ -165,6 +167,7 @@ services:
   # docker compose --profile core --profile cdc up -d
   postgres:
     image: postgres:16.6
+    restart: unless-stopped   # redémarre tout seul avec Docker (collecte continue)
     profiles: [cdc]
     command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=4",
               "-c", "max_wal_senders=4"]                 # wal_level=logical : requis par Debezium
@@ -186,6 +189,7 @@ services:
   # Kafka Connect avec le connecteur Debezium PostgreSQL (image déjà présente localement via tp_cdc)
   kafka-connect:
     image: quay.io/debezium/connect:2.7
+    restart: unless-stopped   # redémarre tout seul avec Docker (collecte continue)
     profiles: [cdc]
     depends_on:
       kafka: { condition: service_healthy }
@@ -229,6 +233,7 @@ services:
   mlflow:
     image: ghcr.io/mlflow/mlflow:v3.4.0
     profiles: [ml]
+    restart: unless-stopped
     command: >
       mlflow server --host 0.0.0.0 --port 5000 --workers 1
       --backend-store-uri sqlite:////mlflow/mlflow.db
@@ -242,6 +247,43 @@ services:
       interval: 10s
       timeout: 5s
       retries: 20
+
+  # ---------------------------------------------------------------- Profil live : chaîne temps réel + scoring
+  # docker compose --profile core --profile ml --profile live up -d
+  pipeline-live:
+    image: smartbike/spark:3.5.3
+    profiles: [live]
+    restart: unless-stopped
+    depends_on:
+      mlflow: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    environment:
+      <<: *common-env
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      PYTHONPATH: /opt/smartbike
+    volumes:
+      - ./spark:/opt/smartbike/spark:ro
+    working_dir: /opt/smartbike
+    ports:
+      - "4042:4042"            # Spark UI de la chaîne temps réel
+    command: >
+      /opt/spark/bin/spark-submit --master local[3] --driver-memory 3g --conf spark.ui.port=4042
+      /opt/smartbike/spark/pipeline_live.py --interval 120
+
+  # ---------------------------------------------------------------- Profil viz : tableau de bord métier
+  # docker compose --profile viz up -d dashboard   ->  http://localhost:8050
+  dashboard:
+    build: ./dashboard
+    image: smartbike/dashboard:1.0
+    profiles: [viz]
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    volumes:
+      - ./dashboard:/app:ro          # modifier la page sans reconstruire l'image
+    ports:
+      - "8050:8050"
 
   # Outils Python à la demande : téléchargement et rejeu des trajets
   # docker compose run --rm trips-tools /app/ingestion/download_trips.py --months 2026-09

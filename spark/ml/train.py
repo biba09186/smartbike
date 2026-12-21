@@ -49,21 +49,21 @@ def load_inputs(spark):
 
 
 # ------------------------------------------------------------------ découpage temporel
-def temporal_split(times: list, test_share=0.2):
+def temporal_split(times: list, test_share=0.2, purge=PURGE):
     """(dernier instant de développement, premier instant de test), avec purge."""
     first_test = times[int(len(times) * (1 - test_share))]
-    dev = [t for t in times if t < first_test - PURGE]
+    dev = [t for t in times if t < first_test - purge]
     return dev, first_test
 
 
-def temporal_folds(dev: list, k=N_FOLDS):
+def temporal_folds(dev: list, k=N_FOLDS, purge=PURGE):
     """Validation croisée à fenêtre croissante : [(fin_train, début_val, fin_val)]."""
     size = len(dev) // (k + 1)
     folds = []
     for i in range(1, k + 1):
         start = dev[i * size]
         end = dev[-1] if i == k else dev[(i + 1) * size - 1]
-        folds.append((start - PURGE, start, end))
+        folds.append((start - purge, start, end))
     return folds
 
 
@@ -80,14 +80,14 @@ def candidates(kind: str) -> dict:
             "gbt": GBTClassifier(maxIter=40, maxDepth=5, stepSize=0.1, seed=42, **c)}
 
 
-def fit(estimator, train):
+def fit(estimator, train, features=FEATURES, weather=WEATHER):
     if "y" in train.columns:            # classes déséquilibrées : la classe rare pèse plus lourd
         p = train.agg(F.avg("y")).first()[0] or 0.0
         ratio = min(10.0, ((1 - p) / p) ** 0.5) if p > 0 else 1.0
         train = train.withColumn("w", F.when(F.col("y") == 1, ratio).otherwise(1.0))
-    cols = [c + "_imp" if c in WEATHER else c for c in FEATURES]
+    cols = [c + "_imp" if c in weather else c for c in features]
     return Pipeline(stages=[
-        Imputer(inputCols=WEATHER, outputCols=[c + "_imp" for c in WEATHER]),
+        Imputer(inputCols=weather, outputCols=[c + "_imp" for c in weather]),
         VectorAssembler(inputCols=cols, outputCol="raw"),
         StandardScaler(inputCol="raw", outputCol="features"), estimator]).fit(train)
 
