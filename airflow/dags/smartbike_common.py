@@ -62,7 +62,7 @@ class SparkJob(DockerOperator):
             **kw,
         )
 
-    def execute(self, context):
-        # résolu au moment de l'exécution (et pas à chaque lecture du DAG)
+    def pre_execute(self, context):
+        # résolu juste avant l'exécution (et pas à chaque lecture du DAG)
         self.mounts = [Mount(target="/opt/smartbike/spark", source=host_spark_dir(), type="bind", read_only=True)]
-        return super().execute(context)
+        return super().pre_execute(context)
