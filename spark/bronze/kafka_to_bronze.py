@@ -20,6 +20,7 @@ from pyspark.sql import functions as F
 
 from spark.common.spark_session import KAFKA_BOOTSTRAP, checkpoint_path, get_spark, table_path
 from spark.common.streaming import add_trigger_args, mode_label, with_trigger
+from spark.rgpd import pseudo
 
 
 def main():
@@ -53,6 +54,11 @@ def main():
         F.current_timestamp().alias("ingestion_ts"),
         F.lit(args.source).alias("source"),
     ).withColumn("ingestion_date", F.to_date("ingestion_ts"))
+
+    # RGPD (protection dès la conception) : seule exception au « brut sans perte ». Les abonnés sont
+    # pseudonymisés et minimisés AVANT d'être écrits : noms, e-mails, téléphones n'entrent jamais dans le lakehouse.
+    if pseudo.TOPIC in args.topic.split(","):
+        bronze = pseudo.protect(bronze, pseudo.secret())
 
     writer = (
         bronze.writeStream.format("delta")

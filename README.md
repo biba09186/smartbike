@@ -150,15 +150,32 @@ docker compose --profile orchestration up -d airflow     # http://localhost:8080
 
 | DAG | Planning | Tâches |
 |---|---|---|
-| `smartbike_referentiel` | toutes les heures (h:15) | Bronze CDC → historique SCD2 des stations → dimensions Gold |
+| `smartbike_referentiel` | toutes les heures (h:15) | Bronze CDC → historique SCD2 des stations → dimensions Gold ; abonnés Silver → profil Gold |
 | `smartbike_quotidien` | 3 h UTC | trajets Bronze → Silver → Gold, puis cube Spark SQL |
 | `smartbike_reentrainement` | dimanche 5 h UTC (créé en pause) | modèles des stations, puis modèle de demande (MLflow choisit le champion) |
+| `smartbike_rgpd_effacement` | à la demande (identifiant de l'abonné) | effacement complet d'un abonné (voir RGPD) |
 
 Chaque tâche lance un conteneur `smartbike/spark` éphémère par le socket Docker (`DockerOperator`, code commun
 dans `airflow/dags/smartbike_common.py`) : les mêmes scripts servent en continu et en planifié. Les secrets MinIO
 passent en `private_environment` (jamais affichés). `SequentialExecutor` : une tâche Spark à la fois, pour la RAM.
 La chaîne temps réel (`pipeline-live`) reste un service continu : une boucle de 2 minutes n'est pas un usage
 adapté à un planificateur.
+
+## RGPD (abonnés)
+
+Détails, registre et preuves : [docs/RGPD.md](docs/RGPD.md).
+
+- Pseudonymisation **à l'entrée de Bronze** (`spark/rgpd/pseudo.py`) : noms, e-mails et téléphones n'entrent jamais
+  dans le lakehouse ; id → SHA-256(`RGPD_SECRET`, id), âge → tranche, domicile → carreau de 5 km.
+- Silver `subscribers` : état actuel seulement ; Gold `subscribers_profile` : comptages k-anonymes (k = 5).
+- Topic Kafka des abonnés limité à 7 jours.
+- Droit à l'effacement : DAG `smartbike_rgpd_effacement` (PostgreSQL → Bronze → Silver → DELETE + VACUUM, preuve
+  qu'aucun ancien fichier ne subsiste, registre des demandes sans donnée personnelle).
+
+```bash
+docker compose --profile jobs run --rm trips-tools /app/ingestion/rgpd_erase.py pick   # un abonné pour la démo
+docker compose --profile jobs run --rm spark-job spark/rgpd/lakehouse.py audit
+```
 
 ## Surveillance technique (Prometheus + Grafana)
 

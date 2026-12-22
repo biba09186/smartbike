@@ -44,6 +44,14 @@ CONFIG = {
     "topic.creation.default.replication.factor": "1",
     "topic.creation.default.partitions": "1",
     "topic.creation.default.retention.ms": "-1",
+    # RGPD : exception pour les abonnés (données personnelles en clair) : 7 jours, pas de conservation
+    # illimitée. Le lakehouse n'en garde qu'une version pseudonymisée ; PostgreSQL reste la source.
+    "topic.creation.groups": "personnel",
+    "topic.creation.personnel.include": "pg\\.referentiel\\.subscribers",
+    "topic.creation.personnel.replication.factor": "1",
+    "topic.creation.personnel.partitions": "1",
+    "topic.creation.personnel.retention.ms": "604800000",
+    "topic.creation.personnel.segment.ms": "86400000",
 }
 
 

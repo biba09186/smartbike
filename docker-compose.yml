@@ -221,6 +221,7 @@ services:
       <<: *common-env
       MLFLOW_TRACKING_URI: http://mlflow:5000
       PYTHONPATH: /opt/smartbike
+      RGPD_SECRET: ${RGPD_SECRET:-}      # clé de pseudonymisation des abonnés (.env)
     volumes:
       - ./spark:/opt/smartbike/spark:ro
       - ./data/echantillons:/opt/smartbike/out     # résultats d'exploration (CSV)
@@ -302,6 +303,11 @@ services:
       AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "false"
       AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: "60"
       AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-admin}   # à définir dans .env
+      # transmis aux conteneurs des tâches (jamais affichés dans l'interface)
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      RGPD_SECRET: ${RGPD_SECRET:-}
     command:
       - bash
       - -c
@@ -313,6 +319,7 @@ services:
     volumes:
       - ./airflow/dags:/opt/airflow/dags:ro
       - ./spark:/opt/smartbike/spark:ro
+      - ./ingestion:/opt/smartbike/ingestion:ro
       - airflow-data:/opt/airflow
       - /var/run/docker.sock:/var/run/docker.sock
     ports:
@@ -369,6 +376,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      RGPD_SECRET: ${RGPD_SECRET:-}
     volumes:
       - ./ingestion:/app/ingestion:ro
       - ./cdc:/app/cdc:ro

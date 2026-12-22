@@ -23,6 +23,15 @@ Le fichier `.env` contient les mots de passe **locaux**. Ouvrir `.env` et rempla
 `change-me-please` (8 caractères minimum) **avant** le premier démarrage. Ce fichier ne doit jamais
 être envoyé sur GitHub.
 
+Remplacer aussi les valeurs `choisir-un-mot-de-passe` (Grafana, Airflow) et `RGPD_SECRET` par une longue
+chaîne aléatoire (au moins 16 caractères), par exemple :
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+`RGPD_SECRET` sert à pseudonymiser les abonnés ; ne plus la changer ensuite, sinon les pseudonymes changent.
+
 ## 3. Démarrer la plateforme
 
 ```powershell

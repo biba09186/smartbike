@@ -121,7 +121,8 @@ def main():
     args = ap.parse_args()
     spark = get_spark(JOB)
     (DeltaTable.createIfNotExists(spark).location(TARGET).addColumns(SCD2_SCHEMA).execute())
-    stream = spark.readStream.format("delta").load(BRONZE)
+    # skipChangeCommits : ignorer les réécritures de Bronze faites par la procédure d'effacement RGPD
+    stream = spark.readStream.format("delta").option("skipChangeCommits", "true").load(BRONZE)
     writer = (stream.writeStream.foreachBatch(process)
               .option("checkpointLocation", checkpoint_path(JOB)).queryName(JOB))
     print(f"[{JOB}] {BRONZE} ({TOPIC}) -> {TARGET} | mode {mode_label(args)}", flush=True)
