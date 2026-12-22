@@ -285,6 +285,78 @@ services:
     ports:
       - "8050:8050"
 
+  # ---------------------------------------------------------------- Orchestration (Airflow)
+  # http://localhost:8080 (admin / AIRFLOW_ADMIN_PASSWORD du .env). Chaque tâche lance un conteneur
+  # smartbike/spark via le socket Docker ; SequentialExecutor = une tâche Spark à la fois (RAM limitée).
+  airflow:
+    image: apache/airflow:2.10.4-python3.11
+    profiles: [orchestration]
+    restart: unless-stopped
+    user: "0:0"                     # accès au socket Docker pour lancer les conteneurs Spark
+    environment:
+      <<: *common-env
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__WEBSERVER__DEFAULT_UI_TIMEZONE: Africa/Casablanca
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "false"
+      AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: "60"
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-admin}   # à définir dans .env
+    command:
+      - bash
+      - -c
+      - |
+        airflow db migrate &&
+        (airflow users create --username admin --password "$$AIRFLOW_ADMIN_PASSWORD" --firstname Admin \
+           --lastname SmartBike --role Admin --email admin@smartbike.local 2>/dev/null || true) &&
+        (airflow scheduler &) && exec airflow webserver --port 8080
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - ./spark:/opt/smartbike/spark:ro
+      - airflow-data:/opt/airflow
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/health"]
+      interval: 20s
+      retries: 10
+      start_period: 60s
+
+  # ---------------------------------------------------------------- Surveillance (Prometheus + Grafana)
+  # Prometheus relève toutes les 30 s les indicateurs servis par le tableau de bord (/metrics),
+  # Grafana les dessine : http://localhost:3000 (lecture sans compte ; admin / GRAFANA_ADMIN_PASSWORD).
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: [viz]
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on: [dashboard]
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    profiles: [viz]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}   # à définir dans .env
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/smartbike.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on: [prometheus]
+
   # Outils Python à la demande : téléchargement et rejeu des trajets
   # docker compose run --rm trips-tools /app/ingestion/download_trips.py --months 2026-09
   # docker compose run --rm trips-tools /app/ingestion/trips_replay.py --months 2026-09
@@ -323,3 +395,6 @@ volumes:
   minio-data:
   mlflow-data:
   postgres-data:
+  prometheus-data:
+  grafana-data:
+  airflow-data:

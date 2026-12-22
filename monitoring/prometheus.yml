@@ -1,0 +1,11 @@
+# Prometheus relève les indicateurs SmartBike toutes les 30 s et les garde 15 jours.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+scrape_configs:
+  - job_name: smartbike
+    metrics_path: /metrics
+    scrape_timeout: 25s
+    static_configs:
+      - targets: ["dashboard:8050"]

@@ -34,10 +34,10 @@ app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="
 _cache: dict = {}
 
 
-def table(name: str, filt=None, columns=None) -> pd.DataFrame:
-    """Lit gold/<name> (filtre pyarrow optionnel). Table absente -> DataFrame vide."""
+def table(name: str, filt=None, columns=None, layer="gold") -> pd.DataFrame:
+    """Lit <layer>/<name> (filtre pyarrow optionnel). Table absente -> DataFrame vide."""
     try:
-        ds = DeltaTable(f"s3://{BUCKET}/gold/{name}", storage_options=STORAGE).to_pyarrow_dataset()
+        ds = DeltaTable(f"s3://{BUCKET}/{layer}/{name}", storage_options=STORAGE).to_pyarrow_dataset()
     except Exception:
         return pd.DataFrame()
     df = ds.to_table(filter=filt, columns=columns).to_pandas()
@@ -224,6 +224,13 @@ def api_live():
 @app.get("/api/timeline")
 def api_timeline():
     return JSONResponse({"timeline": cached("timeline", timeline), "health": cached("health", health_series)})
+
+
+@app.get("/metrics")
+def prometheus_metrics():
+    """Indicateurs de surveillance au format Prometheus (lus par Grafana)."""
+    from metrics import render
+    return cached("metrics", render, ttl=20)
 
 
 @app.get("/api/models")

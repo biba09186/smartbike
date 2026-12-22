@@ -142,6 +142,45 @@ docker compose --profile viz up -d dashboard          # http://localhost:8050
 
 Le serveur (FastAPI) lit les tables Gold directement dans MinIO avec delta-rs, sans Spark.
 
+## Orchestration (Airflow)
+
+```bash
+docker compose --profile orchestration up -d airflow     # http://localhost:8080 (admin / AIRFLOW_ADMIN_PASSWORD du .env)
+```
+
+| DAG | Planning | Tâches |
+|---|---|---|
+| `smartbike_referentiel` | toutes les heures (h:15) | Bronze CDC → historique SCD2 des stations → dimensions Gold |
+| `smartbike_quotidien` | 3 h UTC | trajets Bronze → Silver → Gold, puis cube Spark SQL |
+| `smartbike_reentrainement` | dimanche 5 h UTC (créé en pause) | modèles des stations, puis modèle de demande (MLflow choisit le champion) |
+
+Chaque tâche lance un conteneur `smartbike/spark` éphémère par le socket Docker (`DockerOperator`, code commun
+dans `airflow/dags/smartbike_common.py`) : les mêmes scripts servent en continu et en planifié. Les secrets MinIO
+passent en `private_environment` (jamais affichés). `SequentialExecutor` : une tâche Spark à la fois, pour la RAM.
+La chaîne temps réel (`pipeline-live`) reste un service continu : une boucle de 2 minutes n'est pas un usage
+adapté à un planificateur.
+
+## Surveillance technique (Prometheus + Grafana)
+
+```bash
+docker compose --profile viz up -d --build dashboard prometheus grafana
+```
+
+- **Grafana** : http://localhost:3000 (lecture sans compte ; compte `admin`, mot de passe `GRAFANA_ADMIN_PASSWORD` du `.env`).
+  Le tableau « SmartBike — Surveillance de la plateforme » s'ouvre directement.
+- **Prometheus** : http://localhost:9090 ; il relève `http://dashboard:8050/metrics` toutes les 30 s (code : `dashboard/metrics.py`).
+
+| Indicateur | Calcul |
+|---|---|
+| Débit Kafka | `rate()` de la dernière position (offset) de chaque topic |
+| Retard (lag) de Bronze | dernière position Kafka − position du dernier batch terminé, lue dans le checkpoint Spark |
+| Latence de bout en bout | écriture de la dernière prédiction − relevé le plus récent qu'elle contient (exigence < 120 s) |
+| Taux de rejet | dernier batch de `silver/quality_report` |
+| Stations en alerte, erreur du modèle, dérive | `gold/predictions` et `gold/model_health` |
+
+Spark Structured Streaming garde ses positions dans son checkpoint, pas dans Kafka : un exporteur standard
+(kafka-exporter) ne verrait pas son retard, d'où ce petit exporteur maison.
+
 ## Profils Docker Compose
 
 | Profil | Contenu | Jalon |
@@ -149,9 +188,10 @@ Le serveur (FastAPI) lit les tables Gold directement dans MinIO avec delta-rs, s
 | `core` | Kafka (KRaft), Schema Registry, Kafka UI, MinIO, producteur GBFS, Spark Bronze | J1 ✅ |
 | `jobs` | jobs Spark à la demande (`spark-job`) et tests (`spark-tests`) | J2 ✅ |
 | `cdc` | PostgreSQL, Kafka Connect + Debezium | J3 ✅ |
-| `ml` | MLflow | J5 |
-| `live` | chaîne temps réel : Silver, Gold, scoring en continu | J5 |
-| `viz` | tableau de bord métier (`dashboard`), puis Grafana / Prometheus | J6 |
+| `ml` | MLflow | J5 ✅ |
+| `live` | chaîne temps réel : Silver, Gold, scoring en continu | J5 ✅ |
+| `viz` | tableau de bord métier (`dashboard`), Prometheus, Grafana | J6 ✅ |
+| `orchestration` | Airflow | J7 ✅ |
 | `gov` | OpenMetadata | J7 |
 
 ## Structure
