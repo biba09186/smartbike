@@ -56,13 +56,14 @@ La prédiction des stations vides ou pleines n'utilise **aucune** donnée d'abon
 DAG Airflow `smartbike_rgpd_effacement`, déclenché avec l'identifiant de l'abonné :
 
 ```
-pseudonyme → supprimer_postgres → bronze_cdc → silver_abonnes → effacer_lakehouse → cloturer_demande
+pseudonyme → supprimer_postgres → bronze_cdc → [silver_abonnes, silver_historique_stations] → effacer_lakehouse → cloturer_demande
 ```
 
 | Étape | Effet |
 |---|---|
 | `supprimer_postgres` | DELETE dans la base de référence ; demande inscrite dans `referentiel.erasure_requests` avec le **pseudonyme** seulement |
 | `bronze_cdc` + `silver_abonnes` | Debezium publie la suppression ; Silver supprime la ligne |
+| `silver_historique_stations` | Met à jour l'autre lecteur de `bronze/referentiel_cdc` avant le VACUUM (voir l'incident ci-dessous) |
 | `effacer_lakehouse` | DELETE dans Bronze et Silver, puis `VACUUM RETAIN 0 HOURS` : les anciens fichiers sont détruits, le « voyage dans le temps » Delta ne peut plus retrouver la donnée |
 | `cloturer_demande` | date de fin dans le registre |
 
@@ -74,6 +75,10 @@ dans PostgreSQL, Bronze et Silver, et 0 ancien fichier. La demande a été clôt
 
 **Kafka.** Les messages de l'abonné restent au plus **8 jours** dans le topic : 7 jours de rétention, plus le temps
 de clôture du segment. Ce délai reste inférieur au délai légal d'un mois.
+
+### Incident corrigé (26/12)
+
+Le `VACUUM RETAIN 0 HOURS` détruit les anciens fichiers de Bronze. Un flux Spark qui n'a pas encore lu ces fichiers échoue ensuite (« No such file »). C'est arrivé à l'historique des stations, qui ne tourne qu'une fois par heure : le fichier détruit le 22/12 ne contenait que l'événement de suppression de l'abonné, donc aucune donnée de station n'a été perdue. Le flux a été relancé une fois avec `spark.sql.files.ignoreMissingFiles=true`. Depuis, le DAG met à jour **tous** les lecteurs de `bronze/referentiel_cdc` avant d'effacer.
 
 ## 5. Vérifications
 

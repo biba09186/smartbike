@@ -47,8 +47,11 @@ with DAG(
     bronze = SparkJob(task_id="bronze_cdc", script="spark/bronze/kafka_to_bronze.py",
                       args=["--topic", CDC_TOPICS, "--table", "referentiel_cdc", "--source", "postgres_cdc", "--once"])
     silver = SparkJob(task_id="silver_abonnes", script="spark/silver/subscribers_silver.py", args=["--once"])
+    # Tous les lecteurs de bronze/referentiel_cdc doivent être à jour AVANT le VACUUM :
+    # sinon un flux en retard chercherait plus tard des fichiers supprimés définitivement.
+    stations = SparkJob(task_id="silver_historique_stations", script="spark/silver/stations_scd2.py", args=["--once"])
     effacer = SparkJob(task_id="effacer_lakehouse", script="spark/rgpd/lakehouse.py",
                        args=["erase", "--subscriber-key", KEY])
     cloture = PythonTool(task_id="cloturer_demande", script="rgpd_erase.py", args=["done", KEY])
 
-    cle >> pg >> bronze >> silver >> effacer >> cloture
+    cle >> pg >> bronze >> [silver, stations] >> effacer >> cloture

@@ -161,6 +161,30 @@ passent en `private_environment` (jamais affichés). `SequentialExecutor` : une 
 La chaîne temps réel (`pipeline-live`) reste un service continu : une boucle de 2 minutes n'est pas un usage
 adapté à un planificateur.
 
+## Qualité des données (Great Expectations)
+
+```bash
+docker compose --profile quality run --rm quality      # rapport HTML : data/qualite/gx/uncommitted/data_docs/local_site/index.html
+```
+
+Deux niveaux :
+- règles bloquantes **pendant** l'écriture de Silver (`spark/quality/rules.py`, lignes invalides en quarantaine) ;
+- contrat vérifié **après** coup par Great Expectations (`quality/ge_validate.py`, 15 attentes) : unicité
+  (station, relevé), bornes, **vélos ≤ capacité** du référentiel (99 %), météo plausible.
+
+Lancé chaque nuit par le DAG `smartbike_quotidien`.
+
+## Rejeu Kappa et tests de panne
+
+`spark/tools/replay_test.py` relit un topic depuis l'offset 0 et compare avec Bronze. Résultat : 6,8 millions de
+messages relus en 2 min, avec 0 perte, 0 doublon et 0 différence. Tests de panne (Spark tué, chaîne tuée en plein
+cycle, Kafka arrêté 75 s) : [docs/TESTS_REJEU_PANNES.md](docs/TESTS_REJEU_PANNES.md).
+
+## Intégration continue
+
+`.github/workflows/ci.yml` : à chaque push, la CI valide la configuration Compose et la syntaxe Python, construit
+l'image Spark et lance tous les tests Spark.
+
 ## RGPD (abonnés)
 
 Détails, registre et preuves : [docs/RGPD.md](docs/RGPD.md).
@@ -209,6 +233,7 @@ Spark Structured Streaming garde ses positions dans son checkpoint, pas dans Kaf
 | `live` | chaîne temps réel : Silver, Gold, scoring en continu | J5 ✅ |
 | `viz` | tableau de bord métier (`dashboard`), Prometheus, Grafana | J6 ✅ |
 | `orchestration` | Airflow | J7 ✅ |
+| `quality` | Great Expectations (à la demande) | J7 ✅ |
 | `gov` | OpenMetadata | J7 |
 
 ## Structure

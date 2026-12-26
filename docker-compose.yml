@@ -286,6 +286,20 @@ services:
     ports:
       - "8050:8050"
 
+  # ---------------------------------------------------------------- Qualité (Great Expectations)
+  # docker compose --profile quality run --rm quality   ->  rapport HTML dans data/qualite/
+  quality:
+    build: ./quality
+    image: smartbike/quality:1.0
+    profiles: [quality]
+    environment:
+      <<: *common-env
+      GE_DIR: /app/out
+      GX_ANALYTICS_ENABLED: "False"     # pas d'envoi de statistiques d'usage
+    volumes:
+      - ./data/qualite:/app/out
+      - ./quality/ge_validate.py:/app/ge_validate.py:ro
+
   # ---------------------------------------------------------------- Orchestration (Airflow)
   # http://localhost:8080 (admin / AIRFLOW_ADMIN_PASSWORD du .env). Chaque tâche lance un conteneur
   # smartbike/spark via le socket Docker ; SequentialExecutor = une tâche Spark à la fois (RAM limitée).

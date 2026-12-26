@@ -1,0 +1,33 @@
+# Intégration continue : à chaque push ou pull request, GitHub vérifie le projet automatiquement.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verifications:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configuration Docker Compose valide
+        run: |
+          cp .env.example .env
+          docker compose --profile core --profile cdc --profile ml --profile live --profile viz \
+            --profile orchestration --profile jobs config --quiet
+
+      - name: Syntaxe Python (ingestion, DAG Airflow, tableau de bord)
+        run: python -m compileall -q ingestion airflow/dags dashboard spark cdc
+
+      - name: Construction de l'image Spark (Spark 3.5.3 + Delta Lake + connecteurs)
+        run: docker build -t smartbike/spark:3.5.3 docker/spark
+
+      - name: Tests Spark (Silver, SCD2, Gold, ML, RGPD)
+        run: |
+          docker run --rm -v "$PWD/spark:/opt/smartbike/spark:ro" -w /opt/smartbike \
+            -e PYTHONPATH=/opt/smartbike:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip \
+            -e MINIO_ROOT_USER=unused -e MINIO_ROOT_PASSWORD=unused \
+            --entrypoint python3 smartbike/spark:3.5.3 -m pytest -q -p no:cacheprovider spark/tests

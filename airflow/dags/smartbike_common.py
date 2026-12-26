@@ -94,3 +94,20 @@ class PythonTool(DockerOperator):
         self.mounts = [Mount(target="/app/ingestion", source=host_dir("/opt/smartbike/ingestion"),
                              type="bind", read_only=True)]
         return super().pre_execute(context)
+
+
+class QualityCheck(DockerOperator):
+    """Contrôle Great Expectations de la couche Silver (image smartbike/quality, script intégré)."""
+
+    def __init__(self, **kw):
+        super().__init__(
+            image="smartbike/quality:1.0",
+            network_mode=NETWORK,
+            docker_url="unix://var/run/docker.sock",
+            environment={"MINIO_ENDPOINT": "http://minio:9000", "GX_ANALYTICS_ENABLED": "False",
+                         "LAKEHOUSE_BUCKET": os.getenv("LAKEHOUSE_BUCKET", "lakehouse")},
+            private_environment=secrets("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"),
+            auto_remove="success",
+            mount_tmp_dir=False,
+            **kw,
+        )
