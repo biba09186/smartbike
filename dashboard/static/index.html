@@ -6,7 +6,7 @@
 <title>SmartBike · Disponibilité des vélos</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v=2">
 </head>
 <body>
 <header class="top">
@@ -17,6 +17,7 @@
   <nav class="tabs" role="tablist">
     <button role="tab" aria-selected="true" data-tab="live">Temps réel</button>
     <button role="tab" aria-selected="false" data-tab="analyse">Analyse</button>
+    <button role="tab" aria-selected="false" data-tab="lakehouse">Lakehouse</button>
   </nav>
   <div class="status">
     <span class="pulse" id="pulse"></span>
@@ -96,11 +97,26 @@
     </article>
   </div>
 </section>
+
+<!-- ======================================================= LAKEHOUSE -->
+<section id="tab-lakehouse" class="tab" hidden>
+  <p class="lh-intro">Les tables Delta Lake stockées dans MinIO, couche par couche. Les chiffres sont lus dans le journal Delta de chaque table. Cliquez sur une table pour voir ses colonnes, quelques lignes et ses dernières opérations.</p>
+  <div class="lh-layers" id="lh-layers"></div>
+  <article class="card" id="lh-detail" hidden>
+    <div class="card-head"><h2 id="lh-title"></h2><span class="sub" id="lh-sub"></span></div>
+    <div class="lh-detail-grid">
+      <div><h3>Colonnes</h3><div id="lh-schema" class="lh-scroll"></div></div>
+      <div><h3>Dernières opérations</h3><div id="lh-history"></div></div>
+    </div>
+    <h3>Aperçu (8 lignes)</h3>
+    <div id="lh-sample" class="lh-scroll lh-wide"></div>
+  </article>
+</section>
 </main>
 
 <div id="tooltip" class="tooltip" role="status" hidden></div>
 <footer>SmartBike — Hiba Rami &amp; Zineb Yaqine · EMSI 2026/2027 · Données : Citi Bike GBFS, trajets Citi Bike, Open-Meteo</footer>
-<script src="/static/charts.js"></script>
-<script src="/static/app.js"></script>
+<script src="/static/charts.js?v=2"></script>
+<script src="/static/app.js?v=2"></script>
 </body>
 </html>

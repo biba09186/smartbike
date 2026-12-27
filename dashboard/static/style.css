@@ -147,3 +147,26 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 .loading { opacity: .55; transition: opacity .2s; }
 .note { color: var(--ink-2); font-size: 12px; margin: 8px 0 0; }
 td.verdict { white-space: nowrap; }
+
+/* ---------------------------------------------------------------- lakehouse */
+.lh-intro { color: var(--ink-2); font-size: 13px; margin: 0 0 14px; max-width: 900px; }
+.lh-layers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+@media (max-width: 1000px) { .lh-layers { grid-template-columns: 1fr; } }
+.lh-layer h2 { display: flex; align-items: center; gap: 8px; }
+.lh-badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #fff; }
+.lh-badge.bronze { background: #a0632d; } .lh-badge.silver { background: #6b7684; } .lh-badge.gold { background: #b08a00; }
+.lh-total { color: var(--ink-2); font-size: 12px; margin: 2px 0 10px; }
+.lh-table { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 8px 10px; border-radius: 10px;
+  cursor: pointer; border: 1px solid transparent; }
+.lh-table:hover, .lh-table:focus { background: var(--accent-wash); outline: none; }
+.lh-table.on { border-color: var(--series-1); background: var(--accent-wash); }
+.lh-table .nm { font-weight: 600; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.lh-table .rows { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+.lh-table .meta { grid-column: 1 / -1; color: var(--ink-2); font-size: 11.5px; }
+.lh-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 900px) { .lh-detail-grid { grid-template-columns: 1fr; } }
+#lh-detail h3 { font-size: 13px; margin: 12px 0 6px; color: var(--ink-2); font-weight: 600; }
+.lh-scroll { max-height: 260px; overflow: auto; }
+.lh-wide { max-height: none; overflow-x: auto; }
+.lh-wide table { font-size: 12px; white-space: nowrap; }
+.lh-wide td { font-family: ui-monospace, Consolas, monospace; }

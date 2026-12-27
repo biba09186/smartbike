@@ -213,7 +213,8 @@ def models():
 # --------------------------------------------------------------------------- routes
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(HERE, "static", "index.html"))
+    # pas de cache pour la page : le navigateur voit tout de suite une nouvelle version
+    return FileResponse(os.path.join(HERE, "static", "index.html"), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/live")
@@ -241,3 +242,83 @@ def api_models():
 @app.get("/api/analytics")
 def api_analytics():
     return JSONResponse(cached("analytics", analytics, ttl=3600))
+
+
+# ------------------------------------------------------------------ explorateur du lakehouse
+LAYERS = {
+    "bronze": ("Bronze", "données brutes, telles qu'elles arrivent de Kafka"),
+    "silver": ("Silver", "données nettoyées, dédupliquées et contrôlées"),
+    "gold": ("Gold", "tables prêtes pour l'analyse et les prédictions"),
+}
+
+
+def list_tables(layer: str) -> list[str]:
+    """Noms des tables Delta d'une couche (dossiers qui contiennent un _delta_log)."""
+    import pyarrow.fs as pafs
+    fs = pafs.S3FileSystem(endpoint_override=STORAGE["AWS_ENDPOINT_URL"], scheme="http",
+                           access_key=STORAGE["AWS_ACCESS_KEY_ID"], secret_key=STORAGE["AWS_SECRET_ACCESS_KEY"],
+                           region=STORAGE["AWS_REGION"])
+    infos = fs.get_file_info(pafs.FileSelector(f"{BUCKET}/{layer}", allow_not_found=True))
+    names = []
+    for i in infos:
+        if i.type == pafs.FileType.Directory:
+            log = fs.get_file_info(f"{i.path}/_delta_log")
+            if log.type == pafs.FileType.Directory:
+                names.append(i.base_name)
+    return sorted(names)
+
+
+def table_summary(layer: str, name: str) -> dict:
+    """Taille, lignes et dernière opération, lues dans le journal Delta (sans lire les données)."""
+    dt = DeltaTable(f"s3://{BUCKET}/{layer}/{name}", storage_options=STORAGE)
+    adds = dt.get_add_actions(flatten=True).to_pandas()
+    last = dt.history(1)[0]
+    rows = adds["num_records"].sum() if "num_records" in adds else None
+    return {
+        "layer": layer, "name": name, "version": dt.version(),
+        "rows": None if rows is None or pd.isna(rows) else int(rows),
+        "files": int(len(adds)), "size_mb": round(float(adds["size_bytes"].sum()) / 1e6, 1),
+        "partitions": dt.metadata().partition_columns,
+        "updated_utc": pd.to_datetime(last.get("timestamp"), unit="ms").isoformat() if last.get("timestamp") else None,
+        "operation": last.get("operation"),
+    }
+
+
+def lakehouse():
+    out = []
+    for layer, (label, desc) in LAYERS.items():
+        tables = []
+        for name in list_tables(layer):
+            try:
+                tables.append(table_summary(layer, name))
+            except Exception as e:          # une table illisible ne doit pas casser la page
+                tables.append({"layer": layer, "name": name, "error": str(e)[:120]})
+        out.append({"layer": layer, "label": label, "description": desc, "tables": tables})
+    return out
+
+
+def table_detail(layer: str, name: str) -> dict:
+    dt = DeltaTable(f"s3://{BUCKET}/{layer}/{name}", storage_options=STORAGE)
+    sample = dt.to_pyarrow_dataset().head(8).to_pandas()
+    for c in sample.columns:
+        if sample[c].dtype == object:   # textes longs (JSON bruts de Bronze) : on coupe pour l'affichage
+            sample[c] = sample[c].map(lambda v: v if not isinstance(v, str) or len(v) <= 90 else v[:90] + "…")
+        elif isinstance(sample[c].dtype, pd.DatetimeTZDtype):
+            sample[c] = sample[c].dt.tz_convert("UTC").dt.tz_localize(None)
+    history = [{"version": h.get("version"), "operation": h.get("operation"),
+                "timestamp_utc": pd.to_datetime(h.get("timestamp"), unit="ms").isoformat() if h.get("timestamp") else None}
+               for h in dt.history(6)]
+    schema = [{"name": f.name, "type": str(f.type)} for f in dt.schema().fields]
+    return {"layer": layer, "name": name, "schema": schema, "sample": clean(sample.to_dict("records")), "history": history}
+
+
+@app.get("/api/lakehouse")
+def api_lakehouse():
+    return JSONResponse(cached("lakehouse", lakehouse, ttl=120))
+
+
+@app.get("/api/lakehouse/{layer}/{name}")
+def api_lakehouse_table(layer: str, name: str):
+    if layer not in LAYERS or not name.replace("_", "").isalnum():
+        return JSONResponse({"error": "table inconnue"}, status_code=404)
+    return JSONResponse(cached(f"lh:{layer}:{name}", lambda: table_detail(layer, name), ttl=60))

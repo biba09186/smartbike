@@ -192,6 +192,70 @@ async function loadAnalyse() {
   per.appendChild(t);
 }
 
+// ------------------------------------------------------------------ lakehouse
+const OPS = { "STREAMING UPDATE": "ajout en flux", MERGE: "fusion (MERGE)", WRITE: "réécriture", DELETE: "suppression",
+              OPTIMIZE: "compactage (OPTIMIZE)", VACUUM: "nettoyage (VACUUM)", "VACUUM END": "nettoyage (VACUUM)",
+              "VACUUM START": "nettoyage (VACUUM)", UPDATE: "mise à jour", "CREATE TABLE": "création" };
+const localTime = iso => iso ? new Date(iso + "Z").toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "–";
+const bigNum = n => n == null ? "–" : n >= 1e6 ? `${fmt.format(Math.round(n / 1e5) / 10)} M` : fmt.format(n);
+
+async function loadLakehouse() {
+  const box = document.getElementById("lh-layers");
+  if (!box.children.length) box.appendChild(node("p", "empty", "Lecture du lakehouse…"));
+  let layers;
+  try { layers = await getJSON("/api/lakehouse"); }
+  catch (e) { box.replaceChildren(node("p", "empty", "MinIO n'est pas joignable.")); return; }
+  box.replaceChildren();
+  for (const L of layers) {
+    const card = node("article", "card lh-layer");
+    const head = node("div", "card-head"); const h = node("h2");
+    h.appendChild(node("span", "lh-badge " + L.layer, L.label)); head.appendChild(h);
+    head.appendChild(node("span", "sub", `${L.tables.length} tables`)); card.appendChild(head);
+    const size = L.tables.reduce((a, t) => a + (t.size_mb || 0), 0);
+    card.appendChild(node("p", "lh-total", `${L.description} · ${fmt.format(Math.round(size))} Mo`));
+    for (const t of L.tables) {
+      const row = node("div", "lh-table"); row.tabIndex = 0; row.dataset.key = `${t.layer}/${t.name}`;
+      row.appendChild(node("span", "nm", t.name));
+      row.appendChild(node("span", "rows", t.error ? "illisible" : `${bigNum(t.rows)} lignes`));
+      row.appendChild(node("span", "meta", t.error ? t.error :
+        `${t.size_mb < 0.1 ? "< 0,1" : fmt.format(t.size_mb)} Mo · ${t.files} fichiers · ${OPS[t.operation] || t.operation} le ${localTime(t.updated_utc)}`));
+      const open = () => showTable(t.layer, t.name);
+      row.addEventListener("click", open);
+      row.addEventListener("keydown", e => { if (e.key === "Enter") open(); });
+      card.appendChild(row);
+    }
+    box.appendChild(card);
+  }
+  const sel = state.lhSel && box.querySelector(`[data-key="${state.lhSel}"]`);
+  if (sel) sel.classList.add("on");
+}
+
+function simpleTable(cols, rows) {
+  const t = node("table"); const h = node("tr");
+  cols.forEach(c => h.appendChild(node("th", null, c))); t.appendChild(h);
+  rows.forEach(r => { const tr = node("tr"); r.forEach(v => tr.appendChild(node("td", null, v == null ? "∅" : typeof v === "object" ? JSON.stringify(v) : String(v)))); t.appendChild(tr); });
+  return t;
+}
+
+async function showTable(layer, name) {
+  state.lhSel = `${layer}/${name}`;
+  document.querySelectorAll(".lh-table").forEach(x => x.classList.toggle("on", x.dataset.key === state.lhSel));
+  const card = document.getElementById("lh-detail"); card.hidden = false;
+  document.getElementById("lh-title").textContent = `${layer}/${name}`;
+  document.getElementById("lh-sub").textContent = "chargement…";
+  let d;
+  try { d = await getJSON(`/api/lakehouse/${layer}/${name}`); }
+  catch (e) { document.getElementById("lh-sub").textContent = "lecture impossible"; return; }
+  document.getElementById("lh-sub").textContent = `${d.schema.length} colonnes · s3://lakehouse/${layer}/${name}`;
+  document.getElementById("lh-schema").replaceChildren(simpleTable(["Colonne", "Type"], d.schema.map(c => [c.name, c.type])));
+  document.getElementById("lh-history").replaceChildren(simpleTable(["Version", "Opération", "Quand"],
+    d.history.map(x => [x.version, OPS[x.operation] || x.operation, localTime(x.timestamp_utc)])));
+  const cols = d.schema.map(c => c.name);
+  document.getElementById("lh-sample").replaceChildren(d.sample.length ? simpleTable(cols, d.sample.map(r => cols.map(c => r[c])))
+    : node("p", "empty", "Table vide."));
+  card.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 // ------------------------------------------------------------------ chargement et interactions
 async function refresh() {
   const main = document.getElementById("tab-live");
@@ -219,7 +283,10 @@ document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click
   document.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-selected", x === b));
   document.getElementById("tab-live").hidden = b.dataset.tab !== "live";
   document.getElementById("tab-analyse").hidden = b.dataset.tab !== "analyse";
-  if (b.dataset.tab === "analyse") loadAnalyse(); else { state.map.invalidateSize(); loadTimeline(); }
+  document.getElementById("tab-lakehouse").hidden = b.dataset.tab !== "lakehouse";
+  if (b.dataset.tab === "analyse") loadAnalyse();
+  else if (b.dataset.tab === "lakehouse") loadLakehouse();
+  else { state.map.invalidateSize(); loadTimeline(); }
 }));
 document.getElementById("f-zone").addEventListener("change", e => { state.zone = e.target.value; renderKpis(); renderMap(); renderTop(); });
 document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => {
@@ -241,4 +308,5 @@ if (qs.get("theme")) document.documentElement.dataset.theme = qs.get("theme");
 initMap();
 refresh();
 if (location.hash === "#analyse") document.querySelector('.tabs button[data-tab="analyse"]').click();
-setInterval(refresh, 60000);
+if (location.hash === "#lakehouse") document.querySelector('.tabs button[data-tab="lakehouse"]').click();
+setInterval(() => { refresh(); if (!document.getElementById("tab-lakehouse").hidden) loadLakehouse(); }, 60000);
