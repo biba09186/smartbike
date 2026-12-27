@@ -65,6 +65,7 @@ services:
 
   schema-registry:
     image: confluentinc/cp-schema-registry:7.7.1
+    restart: unless-stopped   # redémarre tout seul avec Docker
     profiles: [core]
     depends_on:
       kafka: { condition: service_healthy }
@@ -78,6 +79,7 @@ services:
 
   kafka-ui:
     image: kafbat/kafka-ui:v1.5.0   # fork maintenu de provectuslabs/kafka-ui
+    restart: unless-stopped   # redémarre tout seul avec Docker
     profiles: [core]
     depends_on:
       kafka: { condition: service_healthy }
